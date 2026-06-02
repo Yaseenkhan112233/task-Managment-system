@@ -6,7 +6,7 @@ import { useAuth } from '@/context/AuthContext'
 import { inputClassName, cardClassName } from '@/components/ui'
 
 export default function LoginPage() {
-  const { user, profile, loading, signIn, authError, setAuthError } = useAuth()
+  const { user, profile, loading, sessionReady, signIn, authError, setAuthError } = useAuth()
   const router = useRouter()
   const [form, setForm] = useState({ email: '', password: '' })
   const [submitting, setSubmitting] = useState(false)
@@ -41,10 +41,11 @@ export default function LoginPage() {
   }, [])
 
   useEffect(() => {
-    if (!loading && user && profile) {
+    if (!sessionReady || loading) return
+    if (user && profile) {
       router.replace(profile.role === 'admin' ? '/admin' : '/employee')
     }
-  }, [user, profile, loading, router])
+  }, [user, profile, loading, sessionReady, router])
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -59,12 +60,16 @@ export default function LoginPage() {
     }
   }
 
-  if (!loading && user && profile) {
+  if (!sessionReady || loading) {
+    return null
+  }
+
+  if (user && profile) {
     return null
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-100 via-blue-50 to-slate-100 p-4">
+    <div className="flex h-screen overflow-y-auto items-center justify-center bg-gradient-to-br from-slate-100 via-blue-50 to-slate-100 p-4">
       <div className={`${cardClassName} w-full max-w-md`}>
         <div className="mb-6 text-center">
           <h1 className="text-2xl font-bold text-blue-900">TaskMaster Pro</h1>

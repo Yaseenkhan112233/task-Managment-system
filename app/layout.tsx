@@ -20,7 +20,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${inter.variable} h-full antialiased`} suppressHydrationWarning>
-      <body className="min-h-full font-sans" suppressHydrationWarning>
+      <body className="h-full overflow-hidden font-sans" suppressHydrationWarning>
         <Providers>{children}</Providers>
       </body>
     </html>

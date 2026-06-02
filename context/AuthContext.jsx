@@ -2,12 +2,14 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import {
+  browserLocalPersistence,
   onAuthStateChanged,
+  setPersistence,
   signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth'
 import { auth } from '@/lib/firebaseClient'
-import { api, setDevUserGetter } from '@/lib/api'
+import { api, setAuthTokenGetter, setDevUserGetter } from '@/lib/api'
 
 function mapFirebaseAuthError(error) {
   const code = error?.code || ''
@@ -27,6 +29,7 @@ const AuthContext = createContext(null)
 const PROFILE_STORAGE_KEY = 'taskmaster_user_profile'
 
 function readStoredProfile() {
+  if (typeof window === 'undefined') return null
   try {
     const raw = localStorage.getItem(PROFILE_STORAGE_KEY)
     return raw ? JSON.parse(raw) : null
@@ -36,15 +39,25 @@ function readStoredProfile() {
 }
 
 function storeProfile(profile) {
+  if (typeof window === 'undefined') return
   if (profile) localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile))
   else localStorage.removeItem(PROFILE_STORAGE_KEY)
 }
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
-  const [profile, setProfile] = useState(null)
+  const [profile, setProfile] = useState(() => readStoredProfile())
   const [loading, setLoading] = useState(true)
+  const [sessionReady, setSessionReady] = useState(false)
   const [authError, setAuthError] = useState('')
+
+  useEffect(() => {
+    setAuthTokenGetter(async (forceRefresh = false) => {
+      const current = auth.currentUser
+      if (!current) return null
+      return current.getIdToken(forceRefresh)
+    })
+  }, [])
 
   useEffect(() => {
     setDevUserGetter(() => {
@@ -60,47 +73,94 @@ export function AuthProvider({ children }) {
     })
   }, [profile])
 
-  const loadProfile = useCallback(async () => {
-    if (!auth.currentUser) {
+  const loadProfile = useCallback(async (firebaseUser, { forceRefresh = false } = {}) => {
+    if (!firebaseUser) {
       setProfile(null)
+      storeProfile(null)
       return null
     }
+
+    const cached = readStoredProfile()
+    if (cached?.uid === firebaseUser.uid && cached?.role) {
+      setProfile(cached)
+    }
+
     try {
+      if (forceRefresh) {
+        await firebaseUser.getIdToken(true)
+      }
       const data = await api.getMe()
       setProfile(data)
       storeProfile(data)
       return data
     } catch (error) {
-      if (error.message?.includes('profile missing') || error.message?.includes('403')) {
+      const missingProfile =
+        error.message?.includes('profile missing') || error.message?.includes('403')
+      const unauthorized =
+        error.message?.includes('sign in') ||
+        error.message?.includes('Invalid or expired') ||
+        error.message?.includes('401')
+
+      if (missingProfile) {
         setProfile(null)
+        storeProfile(null)
         return null
       }
+
+      if (unauthorized && !forceRefresh) {
+        return loadProfile(firebaseUser, { forceRefresh: true })
+      }
+
+      if (cached?.uid === firebaseUser.uid && cached?.role) {
+        return cached
+      }
+
       throw error
     }
   }, [])
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      setLoading(true)
-      setAuthError('')
-      if (!firebaseUser) {
-        setUser(null)
-        setProfile(null)
-        setLoading(false)
-        return
+    let unsubscribe = () => {}
+
+    async function initAuth() {
+      try {
+        await setPersistence(auth, browserLocalPersistence)
+      } catch {
+        // Persistence already set or unavailable
       }
 
-      setUser(firebaseUser)
-      try {
-        await loadProfile()
-      } catch (error) {
-        setAuthError(error.message)
-        setProfile(null)
-      } finally {
-        setLoading(false)
-      }
-    })
-    return unsubscribe
+      unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+        setAuthError('')
+
+        if (!firebaseUser) {
+          setUser(null)
+          setProfile(null)
+          storeProfile(null)
+          setSessionReady(true)
+          setLoading(false)
+          return
+        }
+
+        setUser(firebaseUser)
+        try {
+          await loadProfile(firebaseUser)
+        } catch (error) {
+          setAuthError(error.message)
+          const cached = readStoredProfile()
+          if (cached?.uid === firebaseUser.uid) {
+            setProfile(cached)
+          } else {
+            setProfile(null)
+          }
+        } finally {
+          setSessionReady(true)
+          setLoading(false)
+        }
+      })
+    }
+
+    initAuth()
+    return () => unsubscribe()
   }, [loadProfile])
 
   const signIn = useCallback(async ({ email, password }) => {
@@ -110,10 +170,15 @@ export function AuthProvider({ children }) {
     } catch (error) {
       throw new Error(mapFirebaseAuthError(error))
     }
-    const data = await loadProfile()
+    const firebaseUser = auth.currentUser
+    if (!firebaseUser) {
+      throw new Error('Sign in failed. Please try again.')
+    }
+    const data = await loadProfile(firebaseUser, { forceRefresh: true })
     if (!data?.role) {
       await signOut(auth)
-      throw new Error('No account profile found. Refresh the page and try again, or contact your admin.')
+      storeProfile(null)
+      throw new Error('No account profile found. Ask your admin to create your login.')
     }
     return data
   }, [loadProfile])
@@ -130,6 +195,7 @@ export function AuthProvider({ children }) {
       user,
       profile,
       loading,
+      sessionReady,
       authError,
       setAuthError,
       signIn,
@@ -137,7 +203,7 @@ export function AuthProvider({ children }) {
       isAdmin: profile?.role === 'admin',
       isEmployee: profile?.role === 'employee',
     }),
-    [user, profile, loading, authError, signIn, logout],
+    [user, profile, loading, sessionReady, authError, signIn, logout],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

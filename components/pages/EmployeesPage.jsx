@@ -522,7 +522,7 @@ export default function EmployeesPage() {
                   <td colSpan={7} className="py-12 text-center text-slate-500">
                     {employees.length
                       ? 'No employees match your search or filter.'
-                      : 'No employees yet. Click "+ Add Employee" or load demo data from the dashboard.'}
+                      : 'No employees yet. Click "+ Add Employee" to create one.'}
                   </td>
                 </tr>
               )}

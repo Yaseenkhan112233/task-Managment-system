@@ -42,9 +42,11 @@ export default function AdminLayout({ children }) {
     .slice(0, 2)
     .toUpperCase()
 
+  const isDashboard = pathname === '/admin'
+
   return (
-    <div className="flex min-h-screen bg-slate-50">
-      <aside className="fixed inset-y-0 left-0 z-30 flex w-64 flex-col border-r border-slate-200 bg-white">
+    <div className="flex h-screen overflow-hidden bg-slate-50">
+      <aside className="flex h-screen w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
         <div className="border-b border-slate-100 px-6 py-5">
           <h1 className="text-lg font-bold text-blue-900">TaskMaster Pro</h1>
           <p className="text-xs text-slate-500">Enterprise Admin</p>
@@ -82,8 +84,8 @@ export default function AdminLayout({ children }) {
         </div>
       </aside>
 
-      <div className="ml-64 flex min-h-screen flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white px-8">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 lg:px-8">
           <div className="relative max-w-md flex-1">
             <IconSearch className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
@@ -112,7 +114,15 @@ export default function AdminLayout({ children }) {
           </div>
         </header>
 
-        <main className="flex-1 p-8">{children}</main>
+        <main
+          className={
+            isDashboard
+              ? 'min-h-0 flex-1 overflow-hidden p-4 lg:p-5'
+              : 'min-h-0 flex-1 overflow-y-auto p-6 lg:p-8'
+          }
+        >
+          {children}
+        </main>
       </div>
 
       <StatusToast message={statusMessage} onClose={() => setStatusMessage('')} />

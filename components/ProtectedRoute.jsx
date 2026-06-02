@@ -5,12 +5,12 @@ import { useRouter, usePathname } from 'next/navigation'
 import { useAuth } from '@/context/AuthContext'
 
 export function ProtectedRoute({ children, role }) {
-  const { user, profile, loading } = useAuth()
+  const { user, profile, loading, sessionReady } = useAuth()
   const router = useRouter()
   const pathname = usePathname()
 
   useEffect(() => {
-    if (loading) return
+    if (!sessionReady || loading) return
 
     if (!user) {
       router.replace(`/login?from=${encodeURIComponent(pathname)}`)
@@ -20,9 +20,9 @@ export function ProtectedRoute({ children, role }) {
     if (role && profile && profile.role !== role) {
       router.replace(profile.role === 'admin' ? '/admin' : '/employee')
     }
-  }, [loading, user, profile, role, pathname, router])
+  }, [sessionReady, loading, user, profile, role, pathname, router])
 
-  if (loading) {
+  if (!sessionReady || loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50">
         <p className="text-sm text-slate-600">Loading...</p>
