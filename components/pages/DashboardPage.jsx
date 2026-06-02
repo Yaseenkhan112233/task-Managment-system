@@ -1,78 +1,223 @@
 'use client'
 
 import Link from 'next/link'
+import { useMemo, useState } from 'react'
 import { IconTasks, IconTrendUp, IconUsers } from '@/components/icons'
 import { PageHeader, StatCard, cardClassName } from '@/components/ui'
 import { useAppData } from '@/context/AppDataContext'
 
+function employeeInitials(name = '') {
+  return name
+    .split(' ')
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase()
+}
+
+function getWorkloadRows(employees, tasks) {
+  return employees
+    .map((employee) => {
+      const capacity = Number(employee.dailyCapacityHours || 0)
+      const activeHours = tasks
+        .filter((t) => t.status !== 'Completed' && t.assignedEmployeeId === employee.id)
+        .reduce((sum, t) => sum + Number(t.estimatedHours || 0), 0)
+      const utilization =
+        capacity > 0 ? Math.round((activeHours / capacity) * 100) : activeHours > 0 ? 100 : 0
+      return {
+        id: employee.id,
+        name: employee.name,
+        initials: employeeInitials(employee.name),
+        activeHours,
+        capacity,
+        utilization: Math.min(utilization, 150),
+      }
+    })
+    .sort((a, b) => b.activeHours - a.activeHours)
+}
+
+function barColor(utilization) {
+  if (utilization > 100) return 'from-rose-600 to-rose-400'
+  if (utilization >= 80) return 'from-amber-500 to-amber-400'
+  return 'from-blue-600 to-blue-400'
+}
+
 function WorkloadChart({ employees, tasks }) {
-  const teams = ['Eng', 'Design', 'Ops', 'Product', 'Mkt', 'QA']
-  const hoursByTeam = teams.map((_, i) => {
-    const slice = employees.slice(i % Math.max(employees.length, 1), (i % Math.max(employees.length, 1)) + 1)
-    const empIds = slice.map((e) => e.id)
-    return tasks
-      .filter((t) => empIds.includes(t.assignedEmployeeId) && t.status !== 'Completed')
-      .reduce((sum, t) => sum + Number(t.estimatedHours || 0), 0) || (i + 1) * 12
-  })
-  const max = Math.max(...hoursByTeam, 1)
+  const rows = useMemo(() => getWorkloadRows(employees, tasks), [employees, tasks])
+  const displayRows = rows.slice(0, 8)
+  const maxHours = Math.max(...displayRows.map((r) => r.activeHours), 1)
 
   return (
     <div className={`${cardClassName} flex h-full min-h-0 flex-col p-4`}>
       <div className="mb-2 flex shrink-0 items-center justify-between">
         <h2 className="text-sm font-semibold text-slate-900">Employee Workload Overview</h2>
-        <span className="text-xs text-slate-500">Hours per team</span>
+        <span className="text-xs text-slate-500">Active hours assigned</span>
       </div>
-      <div className="flex min-h-0 flex-1 items-end justify-between gap-2 px-1">
-        {teams.map((team, i) => (
-          <div key={team} className="flex flex-1 flex-col items-center gap-2">
-            <div
-              className="w-full max-w-[40px] rounded-t-md bg-gradient-to-t from-blue-600 to-blue-400 transition-all"
-              style={{ height: `${(hoursByTeam[i] / max) * 100}%`, minHeight: '8px' }}
-            />
-            <span className="text-[10px] font-medium text-slate-500">{team}</span>
+
+      {!displayRows.length ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-slate-500">
+          Add employees and assign tasks to see workload.
+        </div>
+      ) : (
+        <>
+          <div className="flex min-h-0 flex-1 items-end justify-between gap-1.5 px-1">
+            {displayRows.map((row) => (
+              <div key={row.id} className="group flex min-w-0 flex-1 flex-col items-center gap-1.5">
+                <span className="text-[10px] font-semibold text-slate-600 opacity-0 transition group-hover:opacity-100">
+                  {row.activeHours}h
+                </span>
+                <div
+                  className={`w-full max-w-[36px] rounded-t-md bg-gradient-to-t ${barColor(row.utilization)} transition-all`}
+                  style={{
+                    height: `${Math.max(8, (row.activeHours / maxHours) * 100)}%`,
+                    minHeight: row.activeHours > 0 ? '12px' : '4px',
+                  }}
+                  title={`${row.name}: ${row.activeHours}h active / ${row.capacity}h capacity (${row.utilization}%)`}
+                />
+                <span className="max-w-full truncate text-[10px] font-medium text-slate-500" title={row.name}>
+                  {row.initials}
+                </span>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+          <div className="mt-2 flex shrink-0 flex-wrap justify-center gap-3 text-[10px] text-slate-500">
+            {displayRows.map((row) => (
+              <span key={row.id} title={row.name}>
+                {row.name.split(' ')[0]}: {row.activeHours}h / {row.capacity}h
+              </span>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   )
 }
 
-function TaskStatsChart() {
-  const points = [12, 18, 15, 28, 22, 35, 30, 42, 38, 45]
+function formatShortDate(date) {
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+function buildAssignmentSeries(logs, tasks, dayCount) {
+  const buckets = []
+  const now = new Date()
+
+  for (let i = dayCount - 1; i >= 0; i--) {
+    const d = new Date(now)
+    d.setDate(d.getDate() - i)
+    d.setHours(0, 0, 0, 0)
+    buckets.push({ key: d.getTime(), count: 0, date: d })
+  }
+
+  const bucketByDay = Object.fromEntries(buckets.map((b) => [b.key, b]))
+
+  logs.forEach((log) => {
+    const day = new Date(log.createdAt)
+    day.setHours(0, 0, 0, 0)
+    const bucket = bucketByDay[day.getTime()]
+    if (bucket) bucket.count += 1
+  })
+
+  tasks.forEach((task) => {
+    if (!task.createdAt || !task.assignedEmployeeId) return
+    const day = new Date(task.createdAt)
+    day.setHours(0, 0, 0, 0)
+    const bucket = bucketByDay[day.getTime()]
+    if (!bucket) return
+    const alreadyLogged = logs.some(
+      (log) => log.taskId === task.id && new Date(log.createdAt).toDateString() === day.toDateString(),
+    )
+    if (!alreadyLogged) bucket.count += 1
+  })
+
+  return buckets
+}
+
+function TaskStatsChart({ logs, tasks }) {
+  const [range, setRange] = useState(30)
+  const buckets = useMemo(
+    () => buildAssignmentSeries(logs, tasks, range),
+    [logs, tasks, range],
+  )
+  const points = buckets.map((b) => b.count)
+  const total = points.reduce((sum, n) => sum + n, 0)
+  const max = Math.max(...points, 1)
   const w = 400
   const h = 120
-  const max = Math.max(...points)
   const coords = points
     .map((p, i) => {
-      const x = (i / (points.length - 1)) * w
+      const x = points.length > 1 ? (i / (points.length - 1)) * w : w / 2
       const y = h - (p / max) * (h - 10)
       return `${x},${y}`
     })
     .join(' ')
 
+  const firstLabel = buckets[0]?.date ? formatShortDate(buckets[0].date) : ''
+  const midLabel = buckets[Math.floor(buckets.length / 2)]?.date
+    ? formatShortDate(buckets[Math.floor(buckets.length / 2)].date)
+    : ''
+  const lastLabel = buckets[buckets.length - 1]?.date
+    ? formatShortDate(buckets[buckets.length - 1].date)
+    : ''
+
   return (
     <div className={`${cardClassName} flex h-full min-h-0 flex-col p-4`}>
-      <div className="mb-2 flex shrink-0 items-center justify-between">
-        <h2 className="text-sm font-semibold text-slate-900">Task Assignment Statistics</h2>
-        <select className="rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-600">
-          <option>Last 30 Days</option>
+      <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">Task Assignment Statistics</h2>
+          <p className="text-[10px] text-slate-500">{total} assignment{total !== 1 ? 's' : ''} in period</p>
+        </div>
+        <select
+          value={range}
+          onChange={(e) => setRange(Number(e.target.value))}
+          className="rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-600"
+        >
+          <option value={7}>Last 7 Days</option>
+          <option value={30}>Last 30 Days</option>
         </select>
       </div>
-      <svg viewBox={`0 0 ${w} ${h + 20}`} className="min-h-0 w-full flex-1">
-        <defs>
-          <linearGradient id="lineGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.3" />
-            <stop offset="100%" stopColor="#3b82f6" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <polygon fill="url(#lineGrad)" points={`0,${h} ${coords} ${w},${h}`} />
-        <polyline fill="none" stroke="#2563eb" strokeWidth="2.5" points={coords} />
-      </svg>
-      <div className="mt-1 flex shrink-0 justify-between text-[10px] text-slate-400">
-        <span>Jun 1</span>
-        <span>Jun 15</span>
-        <span>Jun 30</span>
-      </div>
+
+      {total === 0 ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 text-sm text-slate-500">
+          <p>No assignments in the last {range} days.</p>
+          <Link href="/admin/tasks" className="text-xs font-medium text-blue-600 hover:text-blue-800">
+            Create and assign a task →
+          </Link>
+        </div>
+      ) : (
+        <>
+          <svg viewBox={`0 0 ${w} ${h + 20}`} className="min-h-0 w-full flex-1" preserveAspectRatio="none">
+            <defs>
+              <linearGradient id="lineGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.3" />
+                <stop offset="100%" stopColor="#3b82f6" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            {[0.25, 0.5, 0.75].map((pct) => (
+              <line
+                key={pct}
+                x1="0"
+                y1={h * pct}
+                x2={w}
+                y2={h * pct}
+                stroke="#e2e8f0"
+                strokeWidth="1"
+              />
+            ))}
+            <polygon fill="url(#lineGrad)" points={`0,${h} ${coords} ${w},${h}`} />
+            <polyline fill="none" stroke="#2563eb" strokeWidth="2.5" points={coords} />
+            {points.map((p, i) => {
+              const x = points.length > 1 ? (i / (points.length - 1)) * w : w / 2
+              const y = h - (p / max) * (h - 10)
+              return p > 0 ? <circle key={i} cx={x} cy={y} r="3" fill="#2563eb" /> : null
+            })}
+          </svg>
+          <div className="mt-1 flex shrink-0 justify-between text-[10px] text-slate-400">
+            <span>{firstLabel}</span>
+            <span>{midLabel}</span>
+            <span>{lastLabel}</span>
+          </div>
+        </>
+      )}
     </div>
   )
 }
@@ -253,7 +398,7 @@ export default function DashboardPage() {
 
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:grid-cols-2">
         <WorkloadChart employees={employees} tasks={tasks} />
-        <TaskStatsChart />
+        <TaskStatsChart logs={logs} tasks={tasks} />
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-3">

@@ -13,6 +13,8 @@ export default function LoginPage() {
   const [bootstrapping, setBootstrapping] = useState(true)
   const [bootstrapHint, setBootstrapHint] = useState('')
 
+  const restoringSession = !sessionReady || loading
+
   useEffect(() => {
     let cancelled = false
     async function prepareAdmin() {
@@ -41,11 +43,11 @@ export default function LoginPage() {
   }, [])
 
   useEffect(() => {
-    if (!sessionReady || loading) return
+    if (restoringSession) return
     if (user && profile) {
       router.replace(profile.role === 'admin' ? '/admin' : '/employee')
     }
-  }, [user, profile, loading, sessionReady, router])
+  }, [user, profile, restoringSession, router])
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -60,8 +62,12 @@ export default function LoginPage() {
     }
   }
 
-  if (!sessionReady || loading) {
-    return null
+  if (restoringSession) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-gradient-to-br from-slate-100 via-blue-50 to-slate-100">
+        <p className="text-sm text-slate-600">Restoring your session...</p>
+      </div>
+    )
   }
 
   if (user && profile) {

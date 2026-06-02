@@ -2,9 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import {
-  browserLocalPersistence,
   onAuthStateChanged,
-  setPersistence,
   signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth'
@@ -27,6 +25,7 @@ function mapFirebaseAuthError(error) {
 
 const AuthContext = createContext(null)
 const PROFILE_STORAGE_KEY = 'taskmaster_user_profile'
+const SESSION_STORAGE_KEY = 'taskmaster_auth_session'
 
 function readStoredProfile() {
   if (typeof window === 'undefined') return null
@@ -38,10 +37,49 @@ function readStoredProfile() {
   }
 }
 
+function readStoredSession() {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+
 function storeProfile(profile) {
   if (typeof window === 'undefined') return
   if (profile) localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile))
   else localStorage.removeItem(PROFILE_STORAGE_KEY)
+}
+
+function storeSession(firebaseUser, profile) {
+  if (typeof window === 'undefined' || !firebaseUser) return
+  localStorage.setItem(
+    SESSION_STORAGE_KEY,
+    JSON.stringify({
+      uid: firebaseUser.uid,
+      email: firebaseUser.email,
+      role: profile?.role || null,
+      savedAt: Date.now(),
+    }),
+  )
+}
+
+function clearStoredAuth() {
+  if (typeof window === 'undefined') return
+  localStorage.removeItem(PROFILE_STORAGE_KEY)
+  localStorage.removeItem(SESSION_STORAGE_KEY)
+}
+
+/** Wait until Firebase has restored persisted auth (first onAuthStateChanged callback). */
+function waitForAuthInit() {
+  return new Promise((resolve) => {
+    const unsubscribe = onAuthStateChanged(auth, () => {
+      unsubscribe()
+      resolve()
+    })
+  })
 }
 
 export function AuthProvider({ children }) {
@@ -75,8 +113,6 @@ export function AuthProvider({ children }) {
 
   const loadProfile = useCallback(async (firebaseUser, { forceRefresh = false } = {}) => {
     if (!firebaseUser) {
-      setProfile(null)
-      storeProfile(null)
       return null
     }
 
@@ -92,6 +128,7 @@ export function AuthProvider({ children }) {
       const data = await api.getMe()
       setProfile(data)
       storeProfile(data)
+      storeSession(firebaseUser, data)
       return data
     } catch (error) {
       const missingProfile =
@@ -112,6 +149,7 @@ export function AuthProvider({ children }) {
       }
 
       if (cached?.uid === firebaseUser.uid && cached?.role) {
+        storeSession(firebaseUser, cached)
         return cached
       }
 
@@ -123,19 +161,21 @@ export function AuthProvider({ children }) {
     let unsubscribe = () => {}
 
     async function initAuth() {
-      try {
-        await setPersistence(auth, browserLocalPersistence)
-      } catch {
-        // Persistence already set or unavailable
+      await waitForAuthInit()
+
+      const cachedProfile = readStoredProfile()
+      const cachedSession = readStoredSession()
+      if (cachedProfile?.role && cachedSession?.uid === cachedProfile.uid) {
+        setProfile(cachedProfile)
       }
 
       unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
         setAuthError('')
 
         if (!firebaseUser) {
+          clearStoredAuth()
           setUser(null)
           setProfile(null)
-          storeProfile(null)
           setSessionReady(true)
           setLoading(false)
           return
@@ -143,12 +183,16 @@ export function AuthProvider({ children }) {
 
         setUser(firebaseUser)
         try {
-          await loadProfile(firebaseUser)
+          const data = await loadProfile(firebaseUser)
+          if (data) {
+            storeSession(firebaseUser, data)
+          }
         } catch (error) {
           setAuthError(error.message)
           const cached = readStoredProfile()
-          if (cached?.uid === firebaseUser.uid) {
+          if (cached?.uid === firebaseUser.uid && cached?.role) {
             setProfile(cached)
+            storeSession(firebaseUser, cached)
           } else {
             setProfile(null)
           }
@@ -177,15 +221,16 @@ export function AuthProvider({ children }) {
     const data = await loadProfile(firebaseUser, { forceRefresh: true })
     if (!data?.role) {
       await signOut(auth)
-      storeProfile(null)
+      clearStoredAuth()
       throw new Error('No account profile found. Ask your admin to create your login.')
     }
+    storeSession(firebaseUser, data)
     return data
   }, [loadProfile])
 
   const logout = useCallback(async () => {
+    clearStoredAuth()
     await signOut(auth)
-    storeProfile(null)
     setProfile(null)
     setUser(null)
   }, [])
@@ -202,6 +247,7 @@ export function AuthProvider({ children }) {
       logout,
       isAdmin: profile?.role === 'admin',
       isEmployee: profile?.role === 'employee',
+      hasStoredSession: Boolean(readStoredSession()?.uid),
     }),
     [user, profile, loading, sessionReady, authError, signIn, logout],
   )
@@ -213,4 +259,9 @@ export function useAuth() {
   const ctx = useContext(AuthContext)
   if (!ctx) throw new Error('useAuth must be used within AuthProvider')
   return ctx
+}
+
+/** Use in ProtectedRoute — true while Firebase may still be restoring a saved login */
+export function hasPersistedLogin() {
+  return Boolean(readStoredSession()?.uid && readStoredProfile()?.role)
 }
