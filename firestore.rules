@@ -1,0 +1,27 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // User profiles are created by the Node.js API (Admin SDK).
+    // Clients may only read their own profile.
+    match /users/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if false;
+    }
+
+    match /employees/{employeeId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    match /tasks/{taskId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    match /assignmentLogs/{logId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+  }
+}
